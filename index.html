@@ -84,6 +84,9 @@
     button.download { background: var(--success); }
     button.download:hover { background: var(--success-hover); }
     button.download[hidden] { display: none; }
+    button.secondary { background: #4b5563; }
+    button.secondary:hover { background: #374151; }
+    .hint { margin-top: 10px; font-size: 13px; color: #6b7280; }
     .log {
       margin-top: 16px;
       background: #111827;
@@ -167,7 +170,11 @@ Head of Procurement
     <div class="actions">
       <button id="startBtn" onclick="startParsing()">Запустить парсинг</button>
       <button id="downloadBtn" class="download" hidden onclick="downloadExcel()">Скачать Excel (.xlsx)</button>
+      <button type="button" class="secondary" onclick="document.getElementById('importFile').click()">Импорт настроек (.txt)</button>
+      <button type="button" class="secondary" onclick="exportSettings()">Экспорт настроек (.txt)</button>
+      <input type="file" id="importFile" accept=".txt,text/plain" hidden>
     </div>
+    <div class="hint">Настройки можно сохранить в обычный .txt, отредактировать в Блокноте и загрузить обратно. Строки, начинающиеся с «# », — комментарии.</div>
 
     <div id="log" class="log">Готов к работе. Нажмите «Запустить парсинг».</div>
     <div id="status" class="status"></div>
@@ -431,6 +438,101 @@ Head of Procurement
         startBtn.disabled = false;
       }
     }
+
+    // ---------- Импорт / экспорт настроек в TXT ----------
+    // Формат: разделы в [квадратных скобках], под каждым — значения.
+    // Строки, начинающиеся с «# » (решётка и пробел), — комментарии и игнорируются.
+    const SETTINGS_SECTIONS = [
+      { title: 'Каналы', id: 'channels', multi: true,
+        hint: ['# По одному в строке: имя канала, @имя или ссылка t.me/...'] },
+      { title: 'Ключевые слова', id: 'keywords', multi: true,
+        hint: ['# По одной фразе в строке. Регистр не важен.'] },
+      { title: 'Хештеги', id: 'hashtags', multi: false,
+        hint: ['# Через запятую, без знака #. Например: cpo, закупки'] },
+      { title: 'Дней назад', id: 'daysBack', multi: false, min: 1, max: 365,
+        hint: ['# Сколько дней назад смотреть посты (1–365)'] },
+      { title: 'Страниц на канал', id: 'maxPages', multi: false, min: 1, max: 30,
+        hint: ['# Сколько страниц истории листать на канал (1–30)'] },
+      { title: 'Прокси', id: 'proxyUrl', multi: false,
+        hint: ['# Адрес CORS-прокси, например https://имя.workers.dev/?url='] }
+    ];
+
+    function buildSettingsText() {
+      const out = [
+        '# Настройки парсера вакансий Telegram',
+        '# Не меняйте названия разделов в [квадратных скобках].',
+        ''
+      ];
+      for (const s of SETTINGS_SECTIONS) {
+        const raw = document.getElementById(s.id).value;
+        const lines = s.multi
+          ? raw.split('\n').map(x => x.trim()).filter(Boolean)
+          : [raw.trim()].filter(Boolean);
+        out.push('[' + s.title + ']', ...s.hint, ...lines, '');
+      }
+      return out.join('\r\n');
+    }
+
+    function parseSettingsText(text) {
+      const sections = {};
+      let current = null;
+      for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || /^#(\s|$)/.test(line)) continue;
+        const m = line.match(/^\[(.+)\]$/);
+        if (m) {
+          current = m[1].trim().toLowerCase();
+          sections[current] = [];
+          continue;
+        }
+        if (current !== null) sections[current].push(line);
+      }
+
+      const values = {};
+      for (const s of SETTINGS_SECTIONS) {
+        const lines = sections[s.title.toLowerCase()];
+        if (lines === undefined) continue; // раздела нет в файле — оставляем текущее значение
+        let val = s.multi ? lines.join('\n') : lines.join(', ');
+        if (s.min !== undefined) {
+          const n = parseInt(val, 10);
+          if (!isNaN(n)) val = String(Math.min(s.max, Math.max(s.min, n)));
+        }
+        values[s.id] = val;
+      }
+      return values;
+    }
+
+    function exportSettings() {
+      const blob = new Blob(['\uFEFF' + buildSettingsText()], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'parser-settings.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    function importSettings(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const values = parseSettingsText(String(reader.result));
+        if (!Object.keys(values).length) {
+          alert('В файле не найдено ни одного раздела в [квадратных скобках]. Используйте файл, сохранённый кнопкой «Экспорт настроек».');
+          return;
+        }
+        for (const [id, val] of Object.entries(values)) {
+          document.getElementById(id).value = val;
+        }
+        saveSettings();
+        log('Настройки загружены из файла: ' + file.name);
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+
+    document.getElementById('importFile').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (file) importSettings(file);
+      e.target.value = '';
+    });
 
     function downloadExcel() {
       if (typeof XLSX === 'undefined') {
