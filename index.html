@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Telegram Job Parser</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #16a34a;
+      --success-hover: #15803d;
+      --border: #d1d5db;
+      --text: #1f2937;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 20px;
+    }
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+      background: var(--card);
+      padding: 24px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+    }
+    h1 { margin-top: 0; font-size: 22px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .params {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+    @media (max-width: 700px) {
+      .grid, .params { grid-template-columns: 1fr; }
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+    textarea, input {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: Consolas, monospace;
+      font-size: 13px;
+    }
+    textarea { height: 170px; resize: vertical; }
+    .actions {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 12px 20px;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: var(--primary);
+      transition: background 0.2s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    button.download { background: var(--success); }
+    button.download:hover { background: var(--success-hover); }
+    button.download[hidden] { display: none; }
+    .log {
+      margin-top: 16px;
+      background: #111827;
+      color: #e5e7eb;
+      padding: 12px;
+      border-radius: 8px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      height: 160px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .status { margin-top: 12px; font-size: 14px; color: #374151; }
+    .table-wrap { overflow-x: auto; margin-top: 16px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f9fafb; }
+    .post-text {
+      max-height: 120px;
+      max-width: 520px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Парсер вакансий Telegram</h1>
+
+    <div class="grid">
+      <div>
+        <label for="channels">Telegram-каналы (ссылкой, @username или именем):</label>
+        <textarea id="channels">Perforum_jobs
+jobinspb
+work_for_top
+job4top1
+SuccessFactorAlergushEleonora
+vacanciesbest
+ibestresume</textarea>
+      </div>
+      <div>
+        <label for="keywords">Ключевые слова и фразы (по одной на строку):</label>
+        <textarea id="keywords">Директор по закупкам
+Руководитель закупки
+Руководитель закупок
+Head of Procurement
+Начальник закупки
+Начальник закупок</textarea>
+      </div>
+    </div>
+
+    <div style="margin-top:16px">
+      <label for="proxyUrl">Свой CORS-прокси (рекомендуется, см. инструкцию ниже):</label>
+      <input type="text" id="proxyUrl" value="https://lively-sun-afc2.ivanchernenkov93.workers.dev/?url=" placeholder="https://your-worker.your-name.workers.dev/?url=">
+    </div>
+
+    <div class="params">
+      <div>
+        <label for="hashtags">Хештеги (через запятую):</label>
+        <input type="text" id="hashtags" value="cpo">
+      </div>
+      <div>
+        <label for="daysBack">За сколько дней:</label>
+        <input type="number" id="daysBack" value="30" min="1" max="365">
+      </div>
+      <div>
+        <label for="maxPages">Страниц на канал:</label>
+        <input type="number" id="maxPages" value="8" min="1" max="30">
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="startBtn" onclick="startParsing()">Запустить парсинг</button>
+      <button id="downloadBtn" class="download" hidden onclick="downloadExcel()">Скачать Excel (.xlsx)</button>
+    </div>
+
+    <div id="log" class="log">Готов к работе. Нажмите «Запустить парсинг».</div>
+    <div id="status" class="status"></div>
+    <div id="tableWrapper" class="table-wrap"></div>
+  </div>
+
+  <script>
+    const TG_DOMAIN = 'https://t.me';
+    const fields = ['channels', 'keywords', 'hashtags', 'daysBack', 'maxPages', 'proxyUrl'];
+    let parsedResults = [];
+
+    window.addEventListener('DOMContentLoaded', () => {
+      fields.forEach(id => {
+        const saved = localStorage.getItem('tg_parser_' + id);
+        if (saved !== null) document.getElementById(id).value = saved;
+      });
+    });
+
+    function saveSettings() {
+      fields.forEach(id => {
+        localStorage.setItem('tg_parser_' + id, document.getElementById(id).value);
+      });
+    }
+
+    function log(msg) {
+      const logEl = document.getElementById('log');
+      logEl.textContent += '\n' + msg;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function cleanChannelName(raw) {
+      return raw.trim()
+        .replace(/^https?:\/\/(www\.)?t\.me\/(s\/)?/i, '')
+        .replace(/^@/, '')
+        .replace(/[/?#].*$/, '');
+    }
+
+    // Публичные CORS-прокси: пробуем по очереди, пока один не вернёт страницу с постами
+    function proxyCandidates(targetUrl) {
+      const encoded = encodeURIComponent(targetUrl);
+      const list = [];
+      const custom = document.getElementById('proxyUrl').value.trim();
+      // Формат: https://worker.dev/?url=  (URL цели дописывается в закодированном виде)
+      if (custom) list.push(custom + encoded);
+      // Публичные прокси часто недоступны (522/403/429) — оставлены как запасной вариант
+      list.push('https://api.allorigins.win/raw?url=' + encoded);
+      list.push('https://corsproxy.io/?url=' + encoded);
+      return list;
+    }
+
+    // Возвращает HTML страницы или null; причину отказа пишет в лог
+    async function fetchTelegramHtml(targetUrl) {
+      const reasons = [];
+      for (const proxyUrl of proxyCandidates(targetUrl)) {
+        const host = new URL(proxyUrl).host;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          const resp = await fetch(proxyUrl, { signal: controller.signal });
+          if (!resp.ok) {
+            reasons.push(`${host}: HTTP ${resp.status}`);
+            continue;
+          }
+          const text = await resp.text();
+          if (text.includes('tgme_widget_message')) return text;
+          reasons.push(`${host}: нет постов в ответе`);
+        } catch (e) {
+          reasons.push(`${host}: ${e.name === 'AbortError' ? 'таймаут' : 'сеть/CORS'}`);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      fetchTelegramHtml.lastReasons = reasons.join('; ');
+      return null;
+    }
+
+    function findMatches(text, keywords, hashtags) {
+      const textLower = text.toLowerCase();
+      const matched = [];
+
+      for (const kw of keywords) {
+        if (kw && textLower.includes(kw.toLowerCase())) matched.push(kw);
+      }
+
+      const tagMatches = text.match(/#[a-zA-Zа-яА-ЯёЁ0-9_]+/g) || [];
+      const foundTags = tagMatches.map(t => t.slice(1).toLowerCase());
+
+      for (const ht of hashtags) {
+        const cleanHt = ht.replace(/^#/, '').toLowerCase();
+        if (cleanHt && foundTags.includes(cleanHt)) matched.push('#' + cleanHt);
+      }
+
+      return matched;
+    }
+
+    function formatDate(d) {
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    async function parseChannel(channel, cutoffDate, keywords, hashtags, maxPages) {
+      let url = `${TG_DOMAIN}/s/${channel}`;
+      const results = [];
+      let pagesChecked = 0;
+
+      while (url && pagesChecked < maxPages) {
+        const html = await fetchTelegramHtml(url);
+        if (!html) {
+          log(`  [!] Не удалось загрузить @${channel} (стр. ${pagesChecked + 1}): ${fetchTelegramHtml.lastReasons}`);
+          break;
+        }
+
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const messages = Array.from(doc.querySelectorAll('.tgme_widget_message_wrap'));
+        if (!messages.length) break;
+
+        let oldestOnPage = null;
+
+        for (const msg of messages) {
+          const timeEl = msg.querySelector('time');
+          const dtStr = timeEl ? timeEl.getAttribute('datetime') : null;
+          if (!dtStr) continue;
+
+          const postDate = new Date(dtStr);
+          if (isNaN(postDate)) continue;
+          if (oldestOnPage === null || postDate < oldestOnPage) oldestOnPage = postDate;
+
+          if (postDate < cutoffDate) continue;
+
+          const textEl = msg.querySelector('.tgme_widget_message_text');
+          if (!textEl) continue;
+
+          textEl.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+          const postText = textEl.textContent.trim();
+
+          const matched = findMatches(postText, keywords, hashtags);
+          if (matched.length > 0) {
+            const linkEl = msg.querySelector('a.tgme_widget_message_date');
+            const postLink = linkEl ? linkEl.getAttribute('href') : `${TG_DOMAIN}/s/${channel}`;
+
+            results.push({
+              'Канал': '@' + channel,
+              'Дата': formatDate(postDate),
+              'Совпадение': matched.join(', '),
+              'Текст вакансии': postText,
+              'Ссылка на пост': postLink
+            });
+          }
+        }
+
+        // Самые старые посты на странице уже старше cutoff — дальше листать не нужно
+        if (oldestOnPage && oldestOnPage < cutoffDate) break;
+
+        const prevLink = doc.querySelector('a.tme_messages_more');
+        const href = prevLink ? prevLink.getAttribute('href') : null;
+        if (!href) break;
+
+        if (href.startsWith('http')) url = href;
+        else if (href.startsWith('/')) url = TG_DOMAIN + href;
+        else if (href.startsWith('?')) url = `${TG_DOMAIN}/s/${channel}${href}`;
+        else url = `${TG_DOMAIN}/s/${channel}/${href}`;
+
+        pagesChecked++;
+        await sleep(800);
+      }
+
+      return results;
+    }
+
+    function renderTable(rows) {
+      const wrap = document.getElementById('tableWrapper');
+      if (!rows.length) {
+        wrap.innerHTML = '<p>Совпадений не найдено.</p>';
+        return;
+      }
+      const cols = Object.keys(rows[0]);
+      const head = '<tr>' + cols.map(c => `<th>${escapeHtml(c)}</th>`).join('') + '</tr>';
+      const body = rows.map(r => '<tr>' + cols.map(c => {
+        const v = r[c];
+        if (c === 'Текст вакансии') return `<td><div class="post-text">${escapeHtml(v)}</div></td>`;
+        if (c === 'Ссылка на пост') return `<td><a href="${escapeHtml(v)}" target="_blank" rel="noopener">открыть</a></td>`;
+        return `<td>${escapeHtml(v)}</td>`;
+      }).join('') + '</tr>').join('');
+      wrap.innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+    }
+
+    async function startParsing() {
+      saveSettings();
+
+      const channels = [...new Set(
+        document.getElementById('channels').value.split('\n').map(cleanChannelName).filter(Boolean)
+      )];
+      const keywords = document.getElementById('keywords').value
+        .split('\n').map(s => s.trim()).filter(Boolean);
+      const hashtags = document.getElementById('hashtags').value
+        .split(',').map(s => s.trim().replace(/^#/, '')).filter(Boolean);
+      const daysBack = parseInt(document.getElementById('daysBack').value, 10) || 30;
+      const maxPages = parseInt(document.getElementById('maxPages').value, 10) || 8;
+
+      if (!channels.length) {
+        alert('Добавьте хотя бы один Telegram-канал.');
+        return;
+      }
+      if (!keywords.length && !hashtags.length) {
+        alert('Добавьте ключевые слова или хештеги.');
+        return;
+      }
+
+      const startBtn = document.getElementById('startBtn');
+      const downloadBtn = document.getElementById('downloadBtn');
+      startBtn.disabled = true;
+      downloadBtn.hidden = true;
+      parsedResults = [];
+      document.getElementById('tableWrapper').innerHTML = '';
+      document.getElementById('log').textContent = 'Старт парсинга...';
+      setStatus('');
+
+      const cutoffDate = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000);
+      log(`Каналов: ${channels.length}, период: с ${formatDate(cutoffDate)}`);
+
+      try {
+        for (let i = 0; i < channels.length; i++) {
+          const ch = channels[i];
+          setStatus(`Канал ${i + 1}/${channels.length}: @${ch}`);
+          log(`[${i + 1}/${channels.length}] @${ch}`);
+          const found = await parseChannel(ch, cutoffDate, keywords, hashtags, maxPages);
+          log(`  найдено: ${found.length}`);
+          parsedResults.push(...found);
+        }
+
+        // Дедупликация по ссылке на пост
+        const seen = new Set();
+        parsedResults = parsedResults.filter(r => {
+          const key = r['Ссылка на пост'];
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+
+        parsedResults.sort((a, b) => (a['Дата'] < b['Дата'] ? 1 : -1));
+
+        log(`Готово. Уникальных совпадений: ${parsedResults.length}`);
+        setStatus(`Найдено вакансий: ${parsedResults.length}`);
+        renderTable(parsedResults);
+        if (parsedResults.length) downloadBtn.hidden = false;
+      } catch (e) {
+        log('[!] Ошибка: ' + e.message);
+      } finally {
+        startBtn.disabled = false;
+      }
+    }
+
+    function downloadExcel() {
+      if (typeof XLSX === 'undefined') {
+        alert('Библиотека XLSX не загрузилась (проверьте интернет).');
+        return;
+      }
+      if (!parsedResults.length) return;
+      const ws = XLSX.utils.json_to_sheet(parsedResults);
+      ws['!cols'] = [{ wch: 22 }, { wch: 18 }, { wch: 30 }, { wch: 80 }, { wch: 40 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Вакансии');
+      const stamp = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `vacancies_${stamp}.xlsx`);
+    }
+  </script>
+</body>
+</html>
